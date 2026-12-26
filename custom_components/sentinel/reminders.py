@@ -30,12 +30,13 @@ class ReminderManager:
         self._store = store
         self._resend = resend
         self._timers: dict[str, CALLBACK_TYPE] = {}
+        self._closed = False
 
     @callback
     def async_schedule(self, record: NotificationRecord) -> None:
         """(Re)start the reminder timer for a record, if it wants one."""
         self.async_cancel(record["id"])
-        if not reminder_due(record):
+        if self._closed or not reminder_due(record):
             return
         job = HassJob(partial(self._async_fire, record["id"]), cancel_on_shutdown=True)
         self._timers[record["id"]] = async_call_later(self._hass, record["repeat_minutes"] * 60, job)
@@ -52,6 +53,7 @@ class ReminderManager:
 
     @callback
     def async_shutdown(self) -> None:
+        self._closed = True  # a resend in progress must not start a new timer
         for unsub in self._timers.values():
             unsub()
         self._timers.clear()

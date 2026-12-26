@@ -275,6 +275,8 @@ async def async_send_notification(
         if record["persistent"]:
             _create_persistent_notification(hass, record)
         await store.async_add(record)
+        if existing and existing.get("persistent") and not record["persistent"]:
+            persistent_notification.async_dismiss(hass, record["id"])
         if runtime.reminders:
             runtime.reminders.async_schedule(record)
 

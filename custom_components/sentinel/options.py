@@ -87,6 +87,28 @@ _RECIPIENT_DEFAULTS: dict[str, Any] = {
 }
 _TRIGGER_DEFAULTS: dict[str, Any] = {"labels": []}
 
+# Number selectors return floats, and options saved by older versions still hold them.
+_INT_OPTIONS: dict[str, int] = {
+    CONF_HISTORY_RETENTION_DAYS: DEFAULT_HISTORY_RETENTION_DAYS,
+    CONF_HISTORY_MAX_RECORDS: DEFAULT_HISTORY_MAX_RECORDS,
+    CONF_CHAT_HISTORY_MAX_DAYS: DEFAULT_CHAT_HISTORY_MAX_DAYS,
+    CONF_CHAT_HISTORY_MAX_MESSAGES: DEFAULT_CHAT_HISTORY_MAX_MESSAGES,
+    CONF_LIVE_INACTIVITY_TIMEOUT_MINUTES: DEFAULT_LIVE_INACTIVITY_TIMEOUT_MINUTES,
+}
+_INT_ITEM_FIELDS: dict[str, tuple[str, ...]] = {
+    CONF_CHANNELS: ("retention_days", "max_records"),
+    CONF_CHATROOMS: ("history_max_days", "history_max_messages"),
+    CONF_SCHEDULED_NOTIFICATIONS: ("repeat_minutes", "repeat_count"),
+    CONF_CALENDAR_NOTIFICATIONS: ("repeat_minutes", "repeat_count"),
+}
+
+
+def _as_int(value: Any, default: int | None = None) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
 
 def _with_defaults(items: list[dict[str, Any]], defaults: dict[str, Any]) -> list[dict[str, Any]]:
     return [{**defaults, **item} for item in items]
@@ -104,6 +126,12 @@ def normalize_options(options: Mapping[str, Any]) -> dict[str, Any]:
     normalized[CONF_RECIPIENTS] = _with_defaults(normalized[CONF_RECIPIENTS], _RECIPIENT_DEFAULTS)
     for key in (CONF_SCHEDULED_NOTIFICATIONS, CONF_CALENDAR_NOTIFICATIONS):
         normalized[key] = _with_defaults(normalized[key], _TRIGGER_DEFAULTS)
+    for key, default in _INT_OPTIONS.items():
+        normalized[key] = _as_int(normalized[key], default)
+    for key, fields in _INT_ITEM_FIELDS.items():
+        normalized[key] = [
+            {**item, **{field: _as_int(item[field]) for field in fields if field in item}} for item in normalized[key]
+        ]
     return normalized
 
 

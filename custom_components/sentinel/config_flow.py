@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
@@ -167,7 +168,8 @@ class SentinelOptionsFlow(OptionsFlow):
 
     def _save(self) -> None:
         """Persist immediately; the entry reloads and rewrites its config snapshot."""
-        self.hass.config_entries.async_update_entry(self.config_entry, options=self.options)
+        # The entry must not share self.options: later edits would compare equal and never be saved.
+        self.hass.config_entries.async_update_entry(self.config_entry, options=deepcopy(self.options))
 
     # Menu
 
@@ -336,6 +338,8 @@ class SentinelOptionsFlow(OptionsFlow):
             key, _, level = value.rpartition(":")
             if key and level in IMPORTANCE_LEVELS:
                 channel_importance[key] = level
+        if existing and existing["name"] != user_input["name"]:
+            self._rename_recipient_references(existing["name"], user_input["name"])
         item = {
             "id": existing["id"] if existing else str(uuid.uuid4()),
             "name": user_input["name"],
@@ -352,6 +356,11 @@ class SentinelOptionsFlow(OptionsFlow):
             "enabled": user_input["enabled"],
         }
         return item, False
+
+    def _rename_recipient_references(self, old: str, new: str) -> None:
+        for key in (CONF_SCHEDULED_NOTIFICATIONS, CONF_CALENDAR_NOTIFICATIONS):
+            for item in self.options[key]:
+                item["target_recipients"] = [new if t == old else t for t in item.get("target_recipients") or []]
 
     # Channels
 

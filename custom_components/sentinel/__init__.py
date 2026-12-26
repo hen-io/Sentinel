@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import timedelta
 from functools import partial
+from typing import Any
 
 from homeassistant.const import Platform
 from homeassistant.core import Event, HomeAssistant
@@ -67,14 +68,18 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def _async_open_storage(hass: HomeAssistant, entry: SentinelConfigEntry) -> SentinelData:
-    storage_dir = migration.resolve_storage_dir(hass, entry.options.get(CONF_STORAGE_PATH))
+async def _async_open_storage(
+    hass: HomeAssistant, entry: SentinelConfigEntry, options: dict[str, Any]
+) -> SentinelData:
+    storage_dir = migration.resolve_storage_dir(hass, options.get(CONF_STORAGE_PATH))
     await hass.async_add_executor_job(migration.migrate_storage_dir, hass, storage_dir)
     await hass.async_add_executor_job(migration.copy_legacy_images, hass)  # legacy
 
     db = Database(hass, storage_dir / DATABASE_FILENAME)
     await db.async_open()
-    runtime = SentinelData(entry=entry, db=db, store=NotificationStore(db), chat_store=ChatStore(db))
+    runtime = SentinelData(
+        entry=entry, options=options, db=db, store=NotificationStore(db), chat_store=ChatStore(db)
+    )
     await runtime.store.async_load()
     await runtime.chat_store.async_load()
 
@@ -101,7 +106,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SentinelConfigEntry) -> 
         hass.config_entries.async_update_entry(entry, options=options)
 
     try:
-        runtime = await _async_open_storage(hass, entry)
+        runtime = await _async_open_storage(hass, entry, options)
     except (OSError, sqlite3.Error) as err:
         await legacy.async_restore_legacy_entries(hass, unloaded_legacy)  # legacy
         raise ConfigEntryNotReady(f"Sentinel storage is unavailable: {err}") from err
@@ -112,7 +117,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SentinelConfigEntry) -> 
     runtime.reminders.async_resume()
     entry.async_on_unload(runtime.reminders.async_shutdown)
     await _async_refresh_user_names(hass, runtime)
-    await async_write_config_snapshot(hass, runtime.storage_dir, entry.options)
+    await async_write_config_snapshot(hass, runtime.storage_dir, options)
 
     async def _on_started(_hass: HomeAssistant) -> None:
         await async_end_live_notifications(hass, runtime)
@@ -160,7 +165,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SentinelConfigEntry) -> 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     hass.async_create_task(legacy.async_check_legacy_folder(hass))  # legacy
 
-    async_dispatcher_send(hass, SIGNAL_CONFIG_UPDATED, websocket_api.config_payload(entry.options))
+    async_dispatcher_send(hass, SIGNAL_CONFIG_UPDATED, websocket_api.config_payload(options))
     return True
 
 

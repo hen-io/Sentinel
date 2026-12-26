@@ -48,13 +48,12 @@ def async_setup_scheduled_notifications(hass: HomeAssistant, runtime: SentinelDa
             return
 
         async def _fire(_now: datetime) -> None:
-            pending.pop(item["id"], None)
+            # Schedule the next run first: after an await the entry may have been unloaded.
+            _schedule(item)
             try:
                 await async_send_notification(hass, runtime, trigger_notification_data(item, "scheduled"))
             except Exception:
                 _LOGGER.exception("Sentinel: scheduled notification '%s' failed", item.get("name"))
-            finally:
-                _schedule(item)
 
         pending[item["id"]] = async_track_point_in_time(hass, _fire, dt_util.as_utc(next_run))
 

@@ -22,6 +22,8 @@ from .store import NotificationStore
 class SentinelData:
 
     entry: ConfigEntry
+    # Normalized copy of entry.options; the entry reloads whenever those change.
+    options: dict[str, Any]
     db: Database
     store: NotificationStore
     chat_store: ChatStore
@@ -29,10 +31,6 @@ class SentinelData:
     cache: dict[str, Any] = field(default_factory=dict)
     live_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     reminders: ReminderManager | None = None
-
-    @property
-    def options(self) -> dict[str, Any]:
-        return self.entry.options
 
     @property
     def storage_dir(self) -> Path:
