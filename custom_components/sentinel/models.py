@@ -35,6 +35,8 @@ class NotificationRecord(TypedDict):
     acknowledged: bool
     acknowledged_at: str | None
     acknowledged_via: str | None
+    acknowledged_by: str | None
+    snoozed_until: str | None
     dismissed: bool
     source: str | None
     target_recipients: list[str] | None

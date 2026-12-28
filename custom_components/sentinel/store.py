@@ -6,9 +6,9 @@ from typing import Any
 
 from homeassistant.util import dt as dt_util
 
-from .database import Database
+from .database import Database, decode_rows
 from .models import NotificationRecord
-from .routing import importance_rank, is_outstanding, record_channels
+from .routing import importance_rank, is_chat_alert, is_outstanding, record_channels
 
 _UPSERT_SQL = """
     INSERT INTO notifications (id, live_id, channel, created, acknowledged, record_json)
@@ -45,9 +45,9 @@ class NotificationStore:
 
     async def async_load(self) -> None:
         rows = await self._db.async_query(
-            "SELECT record_json FROM notifications ORDER BY created DESC"
+            "SELECT id, record_json FROM notifications ORDER BY created DESC"
         )
-        self._set_all([json.loads(row[0]) for row in rows])
+        self._set_all(decode_rows(rows))
 
     def _set_all(self, records: list[NotificationRecord]) -> None:
         for record in records:
@@ -81,7 +81,9 @@ class NotificationStore:
         await self._db.async_executemany(_UPSERT_SQL, [_row(r) for r in records])
 
     async def async_update_record(self, record: NotificationRecord) -> None:
-        """Persist a record changed in place."""
+        """Persist a record changed in place; ignored if it was deleted or replaced meanwhile."""
+        if self._by_id.get(record["id"]) is not record:
+            return
         self.revision += 1
         await self._db.async_execute(_UPSERT_SQL, _row(record))
 
@@ -107,9 +109,18 @@ class NotificationStore:
         labels: list[str] | None = None,
         outstanding_only: bool = False,
         before: str | None = None,
+        for_cards: bool = False,
     ) -> list[NotificationRecord]:
-        """Newest first; `before` (ISO created) pages to older records."""
+        """Newest first; `before` (ISO created) pages to older records.
+
+        `for_cards` leaves out chat alerts (they quote private rooms) and hidden history."""
         records: Any = self._notifications
+        if for_cards:
+            records = (
+                r
+                for r in records
+                if not is_chat_alert(r) and (outstanding_only or r.get("show_in_history", True))
+            )
         if before:
             records = (r for r in records if r["created"] < before)
         if outstanding_only:
@@ -133,13 +144,17 @@ class NotificationStore:
         records = list(records)
         return records[:limit] if limit is not None else records
 
-    async def async_acknowledge(self, notification_id: str, via: str) -> NotificationRecord | None:
+    async def async_acknowledge(
+        self, notification_id: str, via: str, by: str | None = None
+    ) -> NotificationRecord | None:
         record = self._by_id.get(notification_id)
         if record is None:
             return None
         record["acknowledged"] = True
         record["acknowledged_at"] = dt_util.utcnow().isoformat()
         record["acknowledged_via"] = via
+        record["acknowledged_by"] = by
+        record["snoozed_until"] = None
         await self.async_update_record(record)
         return record
 

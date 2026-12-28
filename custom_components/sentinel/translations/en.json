@@ -113,6 +113,7 @@
           "persistent": "Persistent",
           "repeat_minutes": "Repeat every (minutes)",
           "repeat_count": "Repeat at most",
+          "snooze_minutes": "Snooze button (minutes)",
           "home_only": "Home only",
           "target_recipients": "Target recipients",
           "remove": "Remove this scheduled notification"
@@ -125,7 +126,8 @@
           "target_recipients": "Restrict delivery to these recipients (by name), same as send_notification's own \"target_recipients\" field. Empty = consider all enabled recipients.",
           "labels": "Labels to attach (defined per channel under Manage channels).",
           "repeat_minutes": "Persistent only: push again every this many minutes until acknowledged. Blank = no repeats.",
-          "repeat_count": "Maximum number of repeats. Blank = until acknowledged."
+          "repeat_count": "Maximum number of repeats. Blank = until acknowledged.",
+          "snooze_minutes": "Persistent only: adds a Snooze button to the push. Snoozing removes the notification and sends it again after this many minutes. Blank = no button."
         }
       },
       "manage_calendar": {
@@ -151,6 +153,7 @@
           "persistent": "Persistent",
           "repeat_minutes": "Repeat every (minutes)",
           "repeat_count": "Repeat at most",
+          "snooze_minutes": "Snooze button (minutes)",
           "home_only": "Home only",
           "target_recipients": "Target recipients",
           "remove": "Remove this calendar notification"
@@ -165,7 +168,8 @@
           "target_recipients": "Restrict delivery to these recipients (by name), same as send_notification's own \"target_recipients\" field. Empty = consider all enabled recipients.",
           "labels": "Labels to attach (defined per channel under Manage channels).",
           "repeat_minutes": "Persistent only: push again every this many minutes until acknowledged. Blank = no repeats.",
-          "repeat_count": "Maximum number of repeats. Blank = until acknowledged."
+          "repeat_count": "Maximum number of repeats. Blank = until acknowledged.",
+          "snooze_minutes": "Persistent only: adds a Snooze button to the push. Snoozing removes the notification and sends it again after this many minutes. Blank = no button."
         }
       },
       "manage_chatrooms": {
@@ -224,7 +228,8 @@
       "invalid_cron": "Not a valid cron expression.",
       "unknown": "Unexpected error saving - check the Home Assistant log for details.",
       "invalid_key": "The key can't be empty.",
-      "unknown_notify_service": "This notify service doesn't exist (yet), so the test notification can't be sent."
+      "unknown_notify_service": "This notify service doesn't exist (yet), so the test notification can't be sent.",
+      "public_path": "This folder is inside www, which can be read without logging in. Choose another folder."
     }
   },
   "issues": {
@@ -354,6 +359,10 @@
         "repeat_count": {
           "name": "Repeat at most",
           "description": "Maximum number of repeats. Leave empty to repeat until acknowledged."
+        },
+        "snooze_minutes": {
+          "name": "Snooze button (minutes)",
+          "description": "Adds a Snooze button to the phone push. Pressing it removes the notification and sends it again after this many minutes. Only for persistent notifications; takes one of the three button places."
         }
       }
     },
@@ -364,6 +373,20 @@
         "notification_id": {
           "name": "Notification ID",
           "description": "The id of the notification to acknowledge."
+        }
+      }
+    },
+    "snooze": {
+      "name": "Snooze",
+      "description": "Removes an unacknowledged notification from phones and the notification bell, and sends it again later. Reminders pause meanwhile.",
+      "fields": {
+        "notification_id": {
+          "name": "Notification ID",
+          "description": "The id of the notification to snooze."
+        },
+        "minutes": {
+          "name": "Minutes",
+          "description": "How long to snooze."
         }
       }
     },

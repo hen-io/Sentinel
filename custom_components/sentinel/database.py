@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import sqlite3
 import threading
@@ -71,6 +73,17 @@ SCHEMA_VERSION = 1
 MIGRATIONS: dict[int, tuple[str, ...]] = {}
 
 
+def decode_rows(rows: Iterable[tuple]) -> list[dict[str, Any]]:
+    """Parse the JSON column of (id, json) rows; unreadable rows are logged and skipped."""
+    decoded = []
+    for row_id, blob in rows:
+        try:
+            decoded.append(json.loads(blob))
+        except (TypeError, ValueError):
+            _LOGGER.error("Sentinel skipped an unreadable database row: %s", row_id)
+    return decoded
+
+
 class Database:
 
     def __init__(self, hass: HomeAssistant, path: Path) -> None:
@@ -78,6 +91,8 @@ class Database:
         self.path = path
         self._conn: sqlite3.Connection | None = None
         self._lock = threading.Lock()
+        # Executor threads don't keep order by themselves; a late write could undo a newer one.
+        self._write_order = asyncio.Lock()
         self.created = False
 
     # Sync API (executor only).
@@ -140,13 +155,16 @@ class Database:
         await self._hass.async_add_executor_job(self.open)
 
     async def async_close(self) -> None:
-        await self._hass.async_add_executor_job(self.close)
+        async with self._write_order:
+            await self._hass.async_add_executor_job(self.close)
 
     async def async_execute(self, sql: str, params: Sequence[Any] = ()) -> None:
-        await self._hass.async_add_executor_job(self.execute, sql, params)
+        async with self._write_order:
+            await self._hass.async_add_executor_job(self.execute, sql, params)
 
     async def async_executemany(self, sql: str, rows: Iterable[Sequence[Any]]) -> None:
-        await self._hass.async_add_executor_job(self.executemany, sql, list(rows))
+        async with self._write_order:
+            await self._hass.async_add_executor_job(self.executemany, sql, list(rows))
 
     async def async_query(self, sql: str, params: Sequence[Any] = ()) -> list[tuple]:
         return await self._hass.async_add_executor_job(self.query, sql, params)

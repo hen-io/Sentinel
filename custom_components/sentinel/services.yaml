@@ -239,6 +239,20 @@ send_notification:
           min: 1
           max: 100
           mode: box
+    snooze_minutes:
+      name: Snooze button (minutes)
+      description: >-
+        Adds a Snooze button to the phone push. Pressing it removes the
+        notification and sends it again after this many minutes. Only for
+        persistent notifications; takes one of the three button places.
+      required: false
+      example: 30
+      selector:
+        number:
+          min: 1
+          max: 10080
+          unit_of_measurement: min
+          mode: box
 
 acknowledge:
   name: Acknowledge
@@ -250,6 +264,30 @@ acknowledge:
       required: true
       selector:
         text:
+
+snooze:
+  name: Snooze
+  description: >-
+    Removes an unacknowledged notification from phones and the notification
+    bell, and sends it again later. Reminders pause meanwhile.
+  fields:
+    notification_id:
+      name: Notification ID
+      description: The id of the notification to snooze.
+      required: true
+      selector:
+        text:
+    minutes:
+      name: Minutes
+      description: How long to snooze.
+      required: false
+      default: 60
+      selector:
+        number:
+          min: 1
+          max: 10080
+          unit_of_measurement: min
+          mode: box
 
 end_live_notification:
   name: End live notification

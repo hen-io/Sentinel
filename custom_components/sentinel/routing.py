@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from datetime import time
 from typing import Any
 
-from .const import DEFAULT_QUIET_MIN_IMPORTANCE, IMPORTANCE_LEVELS
+from .const import CHAT_ALERT_LIVE_ID_PREFIX, DEFAULT_QUIET_MIN_IMPORTANCE, IMPORTANCE_LEVELS
 
 _UNSAFE_PATH_CHARS = re.compile(r"[^a-z0-9_-]")
 
@@ -115,6 +115,13 @@ def is_outstanding(record: dict[str, Any]) -> bool:
     if record.get("acknowledged"):
         return False
     return bool(record.get("requires_ack") or record.get("live_id"))
+
+
+def is_chat_alert(record: dict[str, Any]) -> bool:
+    """New-message push of a chatroom: quotes the message, so only its recipient may see it."""
+    return (record.get("live_id") or "").startswith(CHAT_ALERT_LIVE_ID_PREFIX) and (
+        record.get("source") or ""
+    ).startswith("chat:")
 
 
 def record_channels(record: dict[str, Any]) -> list[str]:

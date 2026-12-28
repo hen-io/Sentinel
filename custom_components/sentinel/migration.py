@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 
 from .const import (
     CHAT_IMAGES_SUBDIR,
+    CONFIG_SNAPSHOT_FILENAME,
     DATABASE_FILENAME,
     IMAGES_WEB_PATH,
     NOTIFICATION_IMAGES_SUBDIR,
@@ -24,6 +25,14 @@ from .models import ChatMessage, NotificationRecord
 _LOGGER = logging.getLogger(__name__)
 
 _LEGACY_JSON_FILENAMES = ("database.json", "k93_ans_notifications.json")
+# Files moved to a new storage folder. The database is last: it marks the move as complete.
+_STORAGE_FILENAMES = (
+    CONFIG_SNAPSHOT_FILENAME,
+    *_LEGACY_JSON_FILENAMES,
+    *(f"{name}.migrated" for name in _LEGACY_JSON_FILENAMES),
+    f"{DATABASE_FILENAME}-journal",
+    DATABASE_FILENAME,
+)
 _LEGACY_STORAGE_KEY = "k93_ans_notifications"
 _LEGACY_IMAGES_WEB_PREFIX = f"/local/{LEGACY_IMAGES_DIR_NAME}/"
 
@@ -36,13 +45,20 @@ def legacy_storage_dir(hass: HomeAssistant) -> Path:
     return Path(hass.config.path(LEGACY_STORAGE_DIR_NAME))
 
 
+def _configured_dir(hass: HomeAssistant, storage_path: str | None) -> Path:
+    if not storage_path or not storage_path.strip():
+        return default_storage_dir(hass)
+    return Path(hass.config.path(storage_path.strip()))  # absolute paths are kept as they are
+
+
+def is_public_path(hass: HomeAssistant, storage_path: str | None) -> bool:
+    """Whether the folder is inside www, which Home Assistant serves without a login."""
+    return _configured_dir(hass, storage_path).resolve().is_relative_to(Path(hass.config.path("www")).resolve())
+
+
 def resolve_storage_dir(hass: HomeAssistant, storage_path: str | None) -> Path:
     default_dir = default_storage_dir(hass)
-    if not storage_path or not storage_path.strip():
-        return default_dir
-    directory = Path(storage_path.strip())
-    if not directory.is_absolute():
-        directory = Path(hass.config.path(str(directory)))
+    directory = _configured_dir(hass, storage_path)
     if directory.exists() and not directory.is_dir():
         _LOGGER.error(
             "Sentinel: storage_path %s is a file, not a folder - using %s", directory, default_dir
@@ -57,19 +73,23 @@ def _has_data(directory: Path) -> bool:
     )
 
 
-def migrate_storage_dir(hass: HomeAssistant, target: Path) -> None:
-    """Fill an empty target folder: move from the default folder (user changed storage_path),
-    or copy from the K93 ANS folder (the old folder is kept as a backup)."""
+def migrate_storage_dir(hass: HomeAssistant, target: Path, previous: str | None = None) -> None:
+    """Fill an empty target folder: move from the previous or default folder (user changed
+    storage_path), or copy from the K93 ANS folder (the old folder is kept as a backup).
+
+    A failed move raises, so setup is retried instead of continuing with an empty history."""
     if _has_data(target):
         return
-    default_dir = default_storage_dir(hass)
+    for source in (Path(previous) if previous else None, default_storage_dir(hass)):
+        if source is None or source == target or not _has_data(source):
+            continue
+        target.mkdir(parents=True, exist_ok=True)
+        for name in _STORAGE_FILENAMES:
+            if (source / name).exists():
+                shutil.move(source / name, target / name)
+        _LOGGER.warning("Sentinel moved its data from %s to %s", source, target)
+        return
     try:
-        if target != default_dir and _has_data(default_dir):
-            target.mkdir(parents=True, exist_ok=True)
-            for item in default_dir.iterdir():
-                shutil.move(str(item), target / item.name)
-            _LOGGER.warning("Sentinel moved its data from %s to %s", default_dir, target)
-            return
         legacy_dir = legacy_storage_dir(hass)
         if _has_data(legacy_dir):
             shutil.copytree(legacy_dir, target, dirs_exist_ok=True)

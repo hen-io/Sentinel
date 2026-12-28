@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import logging
+import time
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -26,6 +28,8 @@ _CONTENT_TYPE_EXTENSIONS = {
 }
 
 MAX_CHAT_IMAGE_BYTES = 6 * 1024 * 1024
+# An image is saved before its notification is stored, so new files are never orphans yet.
+ORPHAN_MIN_AGE_SECONDS = 3600
 
 
 def images_root(hass: HomeAssistant) -> Path:
@@ -97,14 +101,16 @@ async def async_capture_entity_image(
         f"{NOTIFICATION_IMAGES_SUBDIR}/{path_safe(record['channel'])}/"
         f"{record['id']}_{timestamp}.{extension}"
     )
-    await hass.async_add_executor_job(_write, images_root(hass) / relative, content)
+    try:
+        await hass.async_add_executor_job(_write, images_root(hass) / relative, content)
+    except OSError:
+        _LOGGER.exception("Sentinel failed saving the image from %s, sending without it", entity_id)
+        return
     record["image"] = url_for(relative)
     record["image_managed"] = True
 
 
-async def async_save_chat_image(
-    hass: HomeAssistant, chatroom_id: str, message_id: str, content_b64: str
-) -> str | None:
+def _save_chat_image(root: Path, chatroom_id: str, message_id: str, content_b64: str) -> str | None:
     try:
         content = base64.b64decode(content_b64, validate=True)
     except (binascii.Error, ValueError):
@@ -118,15 +124,25 @@ async def async_save_chat_image(
         _LOGGER.warning("Sentinel: chat image for message %s is not a supported image", message_id)
         return None
     relative = f"{CHAT_IMAGES_SUBDIR}/{path_safe(chatroom_id)}/{message_id}.{extension}"
-    await hass.async_add_executor_job(_write, images_root(hass) / relative, content)
+    _write(root / relative, content)
     return url_for(relative)
+
+
+async def async_save_chat_image(
+    hass: HomeAssistant, chatroom_id: str, message_id: str, content_b64: str
+) -> str | None:
+    """Decode, validate and store an uploaded image; returns its URL, or None if it's invalid."""
+    return await hass.async_add_executor_job(
+        _save_chat_image, images_root(hass), chatroom_id, message_id, content_b64
+    )
 
 
 def _delete_chat_image_files(room_dir: Path, message_ids: list[str]) -> None:
     if not room_dir.is_dir():
         return
-    for message_id in message_ids:
-        for path in room_dir.glob(f"{message_id}.*"):
+    wanted = set(message_ids)
+    for path in room_dir.iterdir():
+        if path.stem in wanted:
             try:
                 path.unlink()
             except OSError:
@@ -145,16 +161,19 @@ def _delete_unreferenced(root: Path, referenced: set[Path]) -> int:
     if not root.is_dir():
         return 0
     removed = 0
+    newest = time.time() - ORPHAN_MIN_AGE_SECONDS
     for path in root.rglob("*"):
         if path.is_file() and path not in referenced:
             try:
-                path.unlink()
-                removed += 1
+                if path.stat().st_mtime < newest:
+                    path.unlink()
+                    removed += 1
             except OSError:
                 _LOGGER.exception("Sentinel failed deleting orphaned image %s", path)
     for directory in root.iterdir():
         if directory.is_dir() and not any(directory.iterdir()):
-            directory.rmdir()
+            with contextlib.suppress(OSError):  # an image may just have been added
+                directory.rmdir()
     return removed
 
 

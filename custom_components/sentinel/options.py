@@ -98,8 +98,8 @@ _INT_OPTIONS: dict[str, int] = {
 _INT_ITEM_FIELDS: dict[str, tuple[str, ...]] = {
     CONF_CHANNELS: ("retention_days", "max_records"),
     CONF_CHATROOMS: ("history_max_days", "history_max_messages"),
-    CONF_SCHEDULED_NOTIFICATIONS: ("repeat_minutes", "repeat_count"),
-    CONF_CALENDAR_NOTIFICATIONS: ("repeat_minutes", "repeat_count"),
+    CONF_SCHEDULED_NOTIFICATIONS: ("repeat_minutes", "repeat_count", "snooze_minutes"),
+    CONF_CALENDAR_NOTIFICATIONS: ("repeat_minutes", "repeat_count", "snooze_minutes"),
 }
 
 

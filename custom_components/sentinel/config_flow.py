@@ -34,10 +34,12 @@ from .const import (
     DEFAULT_QUIET_MIN_IMPORTANCE,
     DOMAIN,
     IMPORTANCE_LEVELS,
+    MAX_SNOOZE_MINUTES,
     NAME,
     TEST_MESSAGES,
 )
 from .dispatch import resolve_language
+from .migration import is_public_path
 from .options import channel_labels, default_options, normalize_options
 from .routing import normalize_key, normalize_keys
 
@@ -123,8 +125,9 @@ def _multiline() -> selector.TextSelector:
     return selector.TextSelector(selector.TextSelectorConfig(multiline=True))
 
 
-def _number_selector(minimum: int) -> selector.NumberSelector:
-    return selector.NumberSelector(selector.NumberSelectorConfig(min=minimum, mode="box"))
+def _number_selector(minimum: int, maximum: int | None = None) -> selector.NumberSelector:
+    limits = {"min": minimum} if maximum is None else {"min": minimum, "max": maximum}
+    return selector.NumberSelector(selector.NumberSelectorConfig(**limits, mode="box"))
 
 
 def _optional_int(value: Any) -> int | None:
@@ -348,7 +351,7 @@ class SentinelOptionsFlow(OptionsFlow):
             "interactive_entity_id": user_input.get("interactive_entity_id") or None,
             "linked_user_id": user_input.get("linked_user_id") if user_input.get("linked_user_id") not in (None, "", NOT_LINKED) else None,
             "min_importance": user_input["min_importance"],
-            "allowed_channels": user_input.get("allowed_channels", []),
+            "allowed_channels": normalize_keys(user_input.get("allowed_channels")),
             "channel_importance": channel_importance,
             "quiet_start": user_input.get("quiet_start") or None,
             "quiet_end": user_input.get("quiet_end") or None,
@@ -433,6 +436,7 @@ class SentinelOptionsFlow(OptionsFlow):
             vol.Optional("persistent", default=e.get("persistent", False)): selector.BooleanSelector(),
             _suggested("repeat_minutes", existing): _number_selector(1),
             _suggested("repeat_count", existing): _number_selector(1),
+            _suggested("snooze_minutes", existing): _number_selector(1, MAX_SNOOZE_MINUTES),
             vol.Optional("home_only", default=e.get("home_only", False)): selector.BooleanSelector(),
             vol.Optional("target_recipients", default=e.get("target_recipients", [])): selector.SelectSelector(
                 selector.SelectSelectorConfig(options=self._recipient_choices(), multiple=True, custom_value=True)
@@ -452,6 +456,7 @@ class SentinelOptionsFlow(OptionsFlow):
             "persistent": user_input["persistent"],
             "repeat_minutes": _optional_int(user_input.get("repeat_minutes")),
             "repeat_count": _optional_int(user_input.get("repeat_count")),
+            "snooze_minutes": _optional_int(user_input.get("snooze_minutes")),
             "home_only": user_input["home_only"],
             "target_recipients": user_input.get("target_recipients", []),
         }
@@ -542,7 +547,12 @@ class SentinelOptionsFlow(OptionsFlow):
 
     async def async_step_advanced(self, user_input: dict | None = None) -> ConfigFlowResult:
         options = self.options
+        errors: dict[str, str] = {}
         if user_input is not None:
+            storage_path = (user_input.get(CONF_STORAGE_PATH) or "").strip()
+            if await self.hass.async_add_executor_job(is_public_path, self.hass, storage_path):
+                errors[CONF_STORAGE_PATH] = "public_path"
+        if user_input is not None and not errors:
             for key in (
                 CONF_HISTORY_RETENTION_DAYS,
                 CONF_HISTORY_MAX_RECORDS,
@@ -553,7 +563,7 @@ class SentinelOptionsFlow(OptionsFlow):
                 options[key] = int(user_input[key])
             options[CONF_CHAT_REACTION_EMOJI] = user_input.get(CONF_CHAT_REACTION_EMOJI, [])
             options[CONF_LANGUAGE] = user_input[CONF_LANGUAGE]
-            options[CONF_STORAGE_PATH] = (user_input.get(CONF_STORAGE_PATH) or "").strip()
+            options[CONF_STORAGE_PATH] = storage_path
             self._save()
             return await self.async_step_init()
 
@@ -577,4 +587,7 @@ class SentinelOptionsFlow(OptionsFlow):
                 CONF_STORAGE_PATH, description={"suggested_value": options.get(CONF_STORAGE_PATH, "")}
             ): selector.TextSelector(),
         }
-        return self.async_show_form(step_id="advanced", data_schema=vol.Schema(schema))
+        data_schema = vol.Schema(schema)
+        if user_input is not None:
+            data_schema = self.add_suggested_values_to_schema(data_schema, user_input)
+        return self.async_show_form(step_id="advanced", data_schema=data_schema, errors=errors)

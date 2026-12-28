@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import os
 
 from homeassistant.core import HomeAssistant
 
@@ -28,6 +29,7 @@ async def test_chat_image_validated_and_survives_prune(hass: HomeAssistant):
     orphan = images_root(hass) / "notifications" / "info" / "orphan.jpg"
     orphan.parent.mkdir(parents=True)
     orphan.write_bytes(b"x")
+    os.utime(orphan, (0, 0))
 
     await async_prune_orphaned_images(hass, [])
     assert path_for_url(hass, url).is_file()

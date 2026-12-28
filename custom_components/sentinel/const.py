@@ -5,6 +5,7 @@ NAME = "Sentinel"
 
 # Fired after a notification has been processed; informational, for automations.
 EVENT_NOTIFICATION = f"{DOMAIN}_notification"
+EVENT_ACKNOWLEDGED = f"{DOMAIN}_acknowledged"
 SIGNAL_UPDATED = f"{DOMAIN}_updated"
 SIGNAL_DELETED = f"{DOMAIN}_deleted"
 SIGNAL_CONFIG_UPDATED = f"{DOMAIN}_config_updated"
@@ -40,7 +41,10 @@ IOS_INTERRUPTION_MAP = {
 }
 
 ACK_ACTION_PREFIX = "SENTINEL_ACK__"
+SNOOZE_ACTION_PREFIX = "SENTINEL_SNOOZE__"  # + "<minutes>__<notification id>"
 MAX_ACTIONS = 3
+DEFAULT_SNOOZE_MINUTES = 60
+MAX_SNOOZE_MINUTES = 7 * 24 * 60
 
 CONF_RECIPIENTS = "recipients"
 CONF_CHANNELS = "channels"
@@ -55,6 +59,8 @@ CONF_HISTORY_MAX_RECORDS = "history_max_records"
 CONF_LANGUAGE = "language"
 CONF_LIVE_INACTIVITY_TIMEOUT_MINUTES = "live_inactivity_timeout_minutes"
 CONF_STORAGE_PATH = "storage_path"
+# Entry data: folder in use, so history can follow when storage_path changes.
+DATA_STORAGE_DIR = "storage_dir"
 
 DEFAULT_ALL_DAY_TIME = "08:00:00"
 DEFAULT_HISTORY_RETENTION_DAYS = 90
@@ -77,6 +83,7 @@ CHAT_IMAGES_SUBDIR = "chat"
 
 SUPPORTED_LANGUAGES = ["en", "no"]
 ACK_ACTION_LABELS = {"en": "Acknowledge", "no": "Bekreft"}
+SNOOZE_ACTION_LABELS = {"en": "Snooze {minutes} min", "no": "Utsett {minutes} min"}
 TEST_MESSAGES = {
     "en": ("Sentinel test", "Test notification for {name}. Delivery works!"),
     "no": ("Sentinel-test", "Testvarsel for {name}. Leveringen fungerer!"),

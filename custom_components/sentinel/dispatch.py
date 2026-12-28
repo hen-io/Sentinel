@@ -32,11 +32,14 @@ from .const import (
     CONF_RECIPIENTS,
     DEFAULT_CHANNEL,
     DEFAULT_LANGUAGE,
+    EVENT_ACKNOWLEDGED,
     EVENT_NOTIFICATION,
     IOS_INTERRUPTION_MAP,
     MAX_ACTIONS,
     SIGNAL_DELETED,
     SIGNAL_UPDATED,
+    SNOOZE_ACTION_LABELS,
+    SNOOZE_ACTION_PREFIX,
 )
 from .images import async_capture_entity_image
 from .models import NotificationRecord
@@ -45,6 +48,8 @@ from .routing import is_outstanding, normalize_keys, recipient_matches, recipien
 from .runtime import SentinelData
 
 _LOGGER = logging.getLogger(__name__)
+
+_EVENT_FIELDS = ("id", "live_id", "title", "message", "channel", "channels", "labels", "importance", "source")
 
 _FALLBACK_CHANNEL = {
     "key": DEFAULT_CHANNEL,
@@ -61,19 +66,36 @@ def resolve_language(hass: HomeAssistant, options: dict[str, Any]) -> str:
     return "no" if (hass.config.language or "").lower().startswith(("nb", "nn", "no")) else "en"
 
 
+def _own_actions(
+    notification_id: str, data: dict[str, Any], actions: list[dict[str, str]], language: str
+) -> list[dict[str, str]]:
+    """Snooze (when asked for) and Acknowledge buttons of a persistent notification."""
+    own = []
+    if minutes := data.get("snooze_minutes"):
+        label = SNOOZE_ACTION_LABELS.get(language, SNOOZE_ACTION_LABELS["en"])
+        own.append(
+            {
+                "action": f"{SNOOZE_ACTION_PREFIX}{minutes}__{notification_id}",
+                "title": label.format(minutes=minutes),
+            }
+        )
+    if not any(a["action"].startswith(ACK_ACTION_PREFIX) for a in actions):
+        label = ACK_ACTION_LABELS.get(language, ACK_ACTION_LABELS["en"])
+        own.append({"action": f"{ACK_ACTION_PREFIX}{notification_id}", "title": label})
+    return own
+
+
 def build_record(
-    data: dict[str, Any], ack_label: str, existing: NotificationRecord | None
+    data: dict[str, Any], language: str, existing: NotificationRecord | None
 ) -> NotificationRecord:
     """Record from validated send_notification data; reuses id/created of a live record."""
     notification_id = existing["id"] if existing else str(uuid.uuid4())
     channels = normalize_keys(data.get("channel")) or [DEFAULT_CHANNEL]
     persistent = data.get("persistent", False)
     actions = list(data.get("actions") or [])
-    if persistent and not any(a["action"].startswith(ACK_ACTION_PREFIX) for a in actions):
-        actions = [
-            *actions[: MAX_ACTIONS - 1],
-            {"action": f"{ACK_ACTION_PREFIX}{notification_id}", "title": ack_label},
-        ]
+    if persistent:
+        own = _own_actions(notification_id, data, actions, language)
+        actions = [*actions[: MAX_ACTIONS - len(own)], *own]
     return {
         "id": notification_id,
         "created": existing["created"] if existing else dt_util.utcnow().isoformat(),
@@ -96,6 +118,8 @@ def build_record(
         "acknowledged": False,
         "acknowledged_at": None,
         "acknowledged_via": None,
+        "acknowledged_by": None,
+        "snoozed_until": existing.get("snoozed_until") if existing and persistent else None,
         "dismissed": False,
         "source": data.get("source"),
         "target_recipients": data.get("target_recipients") or None,
@@ -173,7 +197,12 @@ def _build_mobile_app_payload(record: NotificationRecord, channel_name: str) -> 
         data["notification_icon"] = icon
     if image := _resolve_image(record):
         data["image"] = image
+    if record["importance"] in ("high", "critical"):
+        data["priority"] = "high"  # delivered right away to an idle Android phone
+    push = data["push"]
     data.update(record["data"])
+    if isinstance(data["push"], dict):
+        data["push"] = {**push, **data["push"]}
     return {"title": record["title"], "message": record["message"], "data": data}
 
 
@@ -267,13 +296,16 @@ async def async_send_notification(
     async with lock:
         store = runtime.store
         existing = store.async_get_by_live_id(live_id) if live_id else None
-        language = resolve_language(hass, runtime.options)
-        record = build_record(data, ACK_ACTION_LABELS.get(language, ACK_ACTION_LABELS["en"]), existing)
+        record = build_record(data, resolve_language(hass, runtime.options), existing)
         if (image_entity := data.get("image_entity")) and not record["image"]:
             await async_capture_entity_image(hass, record, image_entity)
-        await _async_deliver(hass, runtime, record, existing)
-        if record["persistent"]:
-            _create_persistent_notification(hass, record)
+        if record["snoozed_until"]:
+            # Updates of a snoozed live notification stay quiet until the snooze ends.
+            record["recipients"] = existing["recipients"]
+        else:
+            await _async_deliver(hass, runtime, record, existing)
+            if record["persistent"]:
+                _create_persistent_notification(hass, record)
         await store.async_add(record)
         if existing and existing.get("persistent") and not record["persistent"]:
             persistent_notification.async_dismiss(hass, record["id"])
@@ -281,26 +313,26 @@ async def async_send_notification(
             runtime.reminders.async_schedule(record)
 
     async_dispatcher_send(hass, SIGNAL_UPDATED, record)
-    hass.bus.async_fire(
-        EVENT_NOTIFICATION,
-        {
-            key: record[key]
-            for key in ("id", "live_id", "title", "message", "channel", "channels", "labels", "importance", "source")
-        },
-    )
+    hass.bus.async_fire(EVENT_NOTIFICATION, {key: record[key] for key in _EVENT_FIELDS})
     return record
 
 
 async def async_resend(hass: HomeAssistant, runtime: SentinelData, record: NotificationRecord) -> None:
-    """Reminder: push an unacknowledged notification again to everyone it still matches."""
+    """Reminder or end of a snooze: push again to everyone the notification still matches."""
+    was_snoozed = bool(record.get("snoozed_until"))
+    if was_snoozed:
+        record["snoozed_until"] = None
+        _create_persistent_notification(hass, record)
+        async_dispatcher_send(hass, SIGNAL_UPDATED, record)
+    else:
+        record["repeats_sent"] = record.get("repeats_sent", 0) + 1
     await _async_deliver(hass, runtime, record, record)
-    record["repeats_sent"] = record.get("repeats_sent", 0) + 1
     await runtime.store.async_update_record(record)
 
 
 def async_restore_persistent_notifications(hass: HomeAssistant, runtime: SentinelData) -> None:
     for record in runtime.store.async_list(outstanding_only=True):
-        if record.get("persistent"):
+        if record.get("persistent") and not record.get("snoozed_until"):
             _create_persistent_notification(hass, record)
 
 
@@ -365,24 +397,59 @@ async def async_clear_inactive_live_recipients(hass: HomeAssistant, runtime: Sen
             await runtime.store.async_update_record(record)
 
 
+def _record_lock(
+    runtime: SentinelData, record: NotificationRecord
+) -> contextlib.AbstractAsyncContextManager[Any]:
+    """Waits for a live update in progress, which would otherwise undo a change to the record."""
+    live_id = record.get("live_id")
+    return runtime.live_lock(live_id) if live_id else contextlib.nullcontext()
+
+
 async def async_acknowledge(
-    hass: HomeAssistant, runtime: SentinelData, notification_id: str, via: str
+    hass: HomeAssistant, runtime: SentinelData, notification_id: str, via: str, user_id: str | None = None
 ) -> NotificationRecord | None:
     """Acknowledge once; repeated calls return the record without side effects."""
-    existing = runtime.store.async_get(notification_id)
-    if existing is None or existing["acknowledged"]:
-        return existing
-    record = await runtime.store.async_acknowledge(notification_id, via)
-    if record is None:
-        return None
+    record = runtime.store.async_get(notification_id)
+    if record is None or record["acknowledged"]:
+        return record
+    async with _record_lock(runtime, record):
+        record = runtime.store.async_get(notification_id)
+        if record is None or record["acknowledged"]:
+            return record
+        await runtime.store.async_acknowledge(notification_id, via, runtime.user_names.get(user_id or ""))
     _LOGGER.debug("Sentinel acknowledged %s via %s", notification_id, via)
     if runtime.reminders:
         runtime.reminders.async_cancel(notification_id)
     if record.get("persistent"):
         persistent_notification.async_dismiss(hass, notification_id)
+    # Cards first: clearing phones waits for the push service.
+    async_dispatcher_send(hass, SIGNAL_UPDATED, record)
+    if record.get("requires_ack"):
+        event_data = {key: record.get(key) for key in (*_EVENT_FIELDS, "acknowledged_via", "acknowledged_by")}
+        hass.bus.async_fire(EVENT_ACKNOWLEDGED, event_data)
     if record.get("clear_on_acknowledge", True):
         await _clear_mobile_notifications(hass, record)
+    return record
+
+
+async def async_snooze(
+    hass: HomeAssistant, runtime: SentinelData, notification_id: str, minutes: int
+) -> NotificationRecord | None:
+    """Take an unacknowledged notification off phones and the bell, and send it again later."""
+    record = runtime.store.async_get(notification_id)
+    if record is None:
+        return None
+    async with _record_lock(runtime, record):
+        record = runtime.store.async_get(notification_id)
+        if record is None or not record.get("requires_ack") or record["acknowledged"]:
+            return None
+        record["snoozed_until"] = (dt_util.utcnow() + timedelta(minutes=minutes)).isoformat()
+        await runtime.store.async_update_record(record)
+    if runtime.reminders:
+        runtime.reminders.async_schedule(record)
+    persistent_notification.async_dismiss(hass, notification_id)
     async_dispatcher_send(hass, SIGNAL_UPDATED, record)
+    await _clear_mobile_notifications(hass, record)
     return record
 
 
@@ -398,7 +465,9 @@ def async_register_persistent_notification_listener(
             return
         for notification_id in notifications:
             record = runtime.store.async_get(notification_id)
-            if record and record.get("persistent") and not record.get("acknowledged"):
+            if record is None or record.get("snoozed_until"):  # snoozing dismisses it too
+                continue
+            if record.get("persistent") and not record.get("acknowledged"):
                 hass.async_create_task(async_acknowledge(hass, runtime, notification_id, "ha_ui"))
 
     return async_dispatcher_connect(hass, SIGNAL_PERSISTENT_NOTIFICATIONS_UPDATED, _on_update)
@@ -407,16 +476,17 @@ def async_register_persistent_notification_listener(
 async def async_delete_notifications(
     hass: HomeAssistant, runtime: SentinelData, notification_ids: list[str]
 ) -> list[str]:
-    for notification_id in notification_ids:
-        record = runtime.store.async_get(notification_id)
-        if record is None or not is_outstanding(record):
-            continue
-        if runtime.reminders:
-            runtime.reminders.async_cancel(notification_id)
-        if record.get("persistent"):
-            persistent_notification.async_dismiss(hass, notification_id)
-        await _clear_mobile_notifications(hass, record)
+    records = [r for i in dict.fromkeys(notification_ids) if (r := runtime.store.async_get(i)) is not None]
+    outstanding = [r for r in records if is_outstanding(r)]
+    # Delete first: dismissing the bell notification acknowledges a record that still exists.
     deleted = await runtime.store.async_delete(notification_ids)
     if deleted:
         async_dispatcher_send(hass, SIGNAL_DELETED, deleted)
+    for record in outstanding:
+        if runtime.reminders:
+            runtime.reminders.async_cancel(record["id"])
+        if record.get("persistent"):
+            persistent_notification.async_dismiss(hass, record["id"])
+    for record in outstanding:
+        await _clear_mobile_notifications(hass, record)
     return deleted

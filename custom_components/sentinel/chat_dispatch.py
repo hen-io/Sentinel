@@ -133,19 +133,20 @@ async def _send_chat_alerts(
 async def async_mark_chatroom_read(
     hass: HomeAssistant, runtime: SentinelData, chatroom_id: str, user_id: str
 ) -> None:
-    latest = runtime.chat_store.async_latest_message(chatroom_id)
-    at = dt_util.utcnow().isoformat()
-    await runtime.chat_store.async_mark_read(chatroom_id, user_id, latest["id"] if latest else None, at)
-    async_dispatcher_send(
-        hass,
-        SIGNAL_CHAT_READ,
-        {
-            "chatroom_id": chatroom_id,
-            "user_id": user_id,
-            "name": runtime.user_names.get(user_id, "Unknown user"),
-            "last_read_at": at,
-        },
-    )
+    if runtime.chat_store.async_unread_count(chatroom_id, user_id):  # cards also call this with nothing new
+        latest = runtime.chat_store.async_latest_message(chatroom_id)
+        at = dt_util.utcnow().isoformat()
+        await runtime.chat_store.async_mark_read(chatroom_id, user_id, latest["id"] if latest else None, at)
+        async_dispatcher_send(
+            hass,
+            SIGNAL_CHAT_READ,
+            {
+                "chatroom_id": chatroom_id,
+                "user_id": user_id,
+                "name": runtime.user_names.get(user_id, "Unknown user"),
+                "last_read_at": at,
+            },
+        )
     record = runtime.store.async_get_by_live_id(chat_alert_live_id(chatroom_id, user_id))
     if record is not None:
         await async_acknowledge(hass, runtime, record["id"], "chat_read")

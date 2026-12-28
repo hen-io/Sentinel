@@ -32,6 +32,7 @@ def trigger_notification_data(item: dict[str, Any], source: str) -> dict[str, An
         "source": f"{source}:{item.get('name') or item.get('id')}",
         "repeat_minutes": item.get("repeat_minutes"),
         "repeat_count": item.get("repeat_count"),
+        "snooze_minutes": item.get("snooze_minutes"),
     }
 
 

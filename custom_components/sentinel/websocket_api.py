@@ -9,8 +9,17 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from .const import CONF_CHANNELS, IMPORTANCE_LEVELS, SIGNAL_CONFIG_UPDATED, SIGNAL_DELETED, SIGNAL_UPDATED
-from .dispatch import async_acknowledge, async_delete_notifications
+from .const import (
+    CONF_CHANNELS,
+    DEFAULT_SNOOZE_MINUTES,
+    IMPORTANCE_LEVELS,
+    MAX_SNOOZE_MINUTES,
+    SIGNAL_CONFIG_UPDATED,
+    SIGNAL_DELETED,
+    SIGNAL_UPDATED,
+)
+from .dispatch import async_acknowledge, async_delete_notifications, async_snooze
+from .routing import is_chat_alert
 from .runtime import SentinelData
 from .ws import ws_command
 
@@ -20,7 +29,7 @@ Connection = websocket_api.ActiveConnection
 PUBLIC_FIELDS = (
     "id", "created", "updated_at", "live_id", "title", "message", "icon", "image", "channel", "channels",
     "labels", "importance", "persistent", "requires_ack", "acknowledged", "acknowledged_at", "source",
-    "show_in_history",
+    "show_in_history", "acknowledged_by", "snoozed_until",
 )
 
 
@@ -69,6 +78,7 @@ def _list(hass: HomeAssistant, connection: Connection, msg: dict, runtime: Senti
         labels=msg.get("labels"),
         outstanding_only=msg["outstanding_only"],
         before=msg.get("before"),
+        for_cards=True,
     )
     connection.send_result(msg["id"], {"notifications": [public_record(r) for r in records]})
 
@@ -82,6 +92,8 @@ def _config(hass: HomeAssistant, connection: Connection, msg: dict, runtime: Sen
 def _subscribe(hass: HomeAssistant, connection: Connection, msg: dict, runtime: SentinelData) -> None:
     @callback
     def forward_updated(record: dict) -> None:
+        if is_chat_alert(record):
+            return
         connection.send_message(websocket_api.event_message(msg["id"], {"notification": public_record(record)}))
 
     @callback
@@ -109,9 +121,24 @@ def _subscribe(hass: HomeAssistant, connection: Connection, msg: dict, runtime: 
 
 @ws_command("acknowledge", {vol.Required("notification_id"): str})
 async def _acknowledge(hass: HomeAssistant, connection: Connection, msg: dict, runtime: SentinelData) -> None:
-    record = await async_acknowledge(hass, runtime, msg["notification_id"], "card")
+    record = await async_acknowledge(hass, runtime, msg["notification_id"], "card", connection.user.id)
     if record is None:
         connection.send_error(msg["id"], "not_found", "Notification not found")
+        return
+    connection.send_result(msg["id"], {"notification": public_record(record)})
+
+
+@ws_command(
+    "snooze",
+    {
+        vol.Required("notification_id"): str,
+        vol.Optional("minutes", default=DEFAULT_SNOOZE_MINUTES): vol.All(int, vol.Range(min=1, max=MAX_SNOOZE_MINUTES)),
+    },
+)
+async def _snooze(hass: HomeAssistant, connection: Connection, msg: dict, runtime: SentinelData) -> None:
+    record = await async_snooze(hass, runtime, msg["notification_id"], msg["minutes"])
+    if record is None:
+        connection.send_error(msg["id"], "not_found", "No such unacknowledged notification")
         return
     connection.send_result(msg["id"], {"notification": public_record(record)})
 

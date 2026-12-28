@@ -30,17 +30,15 @@ def _stats(runtime: SentinelData) -> dict[str, int]:
     cached = runtime.cache.get("stats")
     if cached and cached[0] == key:
         return cached[1]
-    dates = [
-        dt_util.as_local(created).date()
-        for r in runtime.store.async_list()
-        if r.get("show_in_history", True) and (created := dt_util.parse_datetime(r["created"]))
-    ]
+    created = [r["created"] for r in runtime.store.async_list() if r.get("show_in_history", True)]
 
     def since(first: date) -> int:
-        return sum(1 for d in dates if d >= first)
+        # Timestamps are stored as UTC ISO strings, so they compare without parsing.
+        start = dt_util.as_utc(dt_util.start_of_local_day(first)).isoformat()
+        return sum(1 for c in created if c >= start)
 
     stats = {
-        "stored": len(dates),
+        "stored": len(created),
         "sent_today": since(today),
         "sent_this_week": since(today - timedelta(days=today.weekday())),
         "sent_this_month": since(today.replace(day=1)),

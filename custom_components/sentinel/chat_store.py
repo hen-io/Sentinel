@@ -6,7 +6,7 @@ from typing import Any
 
 from homeassistant.util import dt as dt_util
 
-from .database import Database
+from .database import Database, decode_rows
 from .models import ChatMessage
 
 _UPSERT_MESSAGE_SQL = """
@@ -31,7 +31,7 @@ class ChatStore:
 
     async def async_load(self) -> None:
         message_rows = await self._db.async_query(
-            "SELECT message_json FROM chat_messages ORDER BY created DESC"
+            "SELECT id, message_json FROM chat_messages ORDER BY created DESC"
         )
         read_rows = await self._db.async_query(
             "SELECT chatroom_id, user_id, last_read_message_id, last_read_at FROM chat_reads"
@@ -40,8 +40,7 @@ class ChatStore:
             "SELECT message_id, user_id, emoji FROM chat_reactions ORDER BY created"
         )
         self._messages = {}
-        for (blob,) in message_rows:
-            message: ChatMessage = json.loads(blob)
+        for message in decode_rows(message_rows):
             self._messages.setdefault(message["chatroom_id"], []).append(message)
         self._reads = {
             (room_id, user_id): {"last_read_message_id": message_id, "last_read_at": at}

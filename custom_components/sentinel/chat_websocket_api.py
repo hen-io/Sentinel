@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 import voluptuous as vol
@@ -112,34 +113,28 @@ def _subscribe(hass: HomeAssistant, connection: Connection, msg: dict, runtime: 
         _deny(connection, msg)
         return
 
-    def _send(payload: dict[str, Any]) -> None:
-        connection.send_message(websocket_api.event_message(msg["id"], payload))
+    user_id = connection.user.id
 
-    @callback
-    def forward_message(payload: dict) -> None:
-        if payload["chatroom_id"] == chatroom_id and (current := get_runtime(hass)):
-            _send({"message": _serialize(current, payload["message"], persons_by_user(hass))})
+    def _listen(signal: str, build: Callable[[SentinelData, dict], dict[str, Any]]) -> Callable[[], None]:
+        @callback
+        def _on_event(payload: dict) -> None:
+            if payload["chatroom_id"] != chatroom_id:
+                return
+            # Checked on every event: access can be removed while the card is open.
+            current = get_runtime(hass)
+            if current and _find_room(current, chatroom_id, user_id):
+                connection.send_message(websocket_api.event_message(msg["id"], build(current, payload)))
 
-    @callback
-    def forward_read(payload: dict) -> None:
-        if payload["chatroom_id"] == chatroom_id:
-            _send({"read": {k: payload[k] for k in ("user_id", "name", "last_read_at")}})
-
-    @callback
-    def forward_reaction(payload: dict) -> None:
-        if payload["chatroom_id"] == chatroom_id:
-            _send({"reaction": {"message_id": payload["message_id"], "reactions": payload["reactions"]}})
-
-    @callback
-    def forward_deleted(payload: dict) -> None:
-        if payload["chatroom_id"] == chatroom_id:
-            _send({"deleted": {"message_id": payload["message_id"]}})
+        return async_dispatcher_connect(hass, signal, _on_event)
 
     unsubs = [
-        async_dispatcher_connect(hass, SIGNAL_CHAT_DELETED, forward_deleted),
-        async_dispatcher_connect(hass, SIGNAL_CHAT_MESSAGE, forward_message),
-        async_dispatcher_connect(hass, SIGNAL_CHAT_READ, forward_read),
-        async_dispatcher_connect(hass, SIGNAL_CHAT_REACTION, forward_reaction),
+        _listen(SIGNAL_CHAT_DELETED, lambda _, p: {"deleted": {"message_id": p["message_id"]}}),
+        _listen(SIGNAL_CHAT_MESSAGE, lambda rt, p: {"message": _serialize(rt, p["message"], persons_by_user(hass))}),
+        _listen(SIGNAL_CHAT_READ, lambda _, p: {"read": {k: p[k] for k in ("user_id", "name", "last_read_at")}}),
+        _listen(
+            SIGNAL_CHAT_REACTION,
+            lambda _, p: {"reaction": {"message_id": p["message_id"], "reactions": p["reactions"]}},
+        ),
     ]
 
     @callback
@@ -215,6 +210,10 @@ async def _toggle_reaction(hass: HomeAssistant, connection: Connection, msg: dic
         return
     if not runtime.chat_store.async_message_belongs_to_room(msg["chatroom_id"], msg["message_id"]):
         connection.send_error(msg["id"], "not_found", "No such message in this chatroom")
+        return
+    in_use = {r["emoji"] for r in runtime.chat_store.async_get_reactions(msg["message_id"])}
+    if msg["emoji"] not in in_use.union(_reaction_emoji(runtime)):
+        connection.send_error(msg["id"], "invalid_emoji", "This reaction is not offered")
         return
     reactions = await async_toggle_reaction(
         hass, runtime, msg["chatroom_id"], msg["message_id"], connection.user.id, msg["emoji"]

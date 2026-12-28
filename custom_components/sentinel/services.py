@@ -16,16 +16,20 @@ from .const import (
     CONF_CHATROOMS,
     DEFAULT_CHANNEL,
     DEFAULT_IMPORTANCE,
+    DEFAULT_SNOOZE_MINUTES,
     DOMAIN,
     IMPORTANCE_LEVELS,
+    MAX_SNOOZE_MINUTES,
 )
-from .dispatch import async_acknowledge, async_delete_notifications, async_send_notification
+from .dispatch import async_acknowledge, async_delete_notifications, async_send_notification, async_snooze
 from .runtime import SentinelData, require_runtime
 
 ACTION_SCHEMA = vol.Schema(
     {vol.Required("action"): cv.string, vol.Required("title"): cv.string},
     extra=vol.ALLOW_EXTRA,
 )
+
+SNOOZE_MINUTES = vol.All(vol.Coerce(int), vol.Range(min=1, max=MAX_SNOOZE_MINUTES))
 
 SEND_NOTIFICATION_SCHEMA = vol.Schema(
     {
@@ -40,7 +44,7 @@ SEND_NOTIFICATION_SCHEMA = vol.Schema(
         vol.Optional("actions", default=list): [ACTION_SCHEMA],
         vol.Optional("persistent", default=False): cv.boolean,
         vol.Optional("data", default=dict): dict,
-        vol.Optional("target_recipients"): [cv.string],
+        vol.Optional("target_recipients"): vol.All(cv.ensure_list, [cv.string]),
         vol.Optional("home_only", default=False): cv.boolean,
         vol.Optional("live_id"): cv.string,
         vol.Optional("interactive_only", default=False): cv.boolean,
@@ -50,6 +54,7 @@ SEND_NOTIFICATION_SCHEMA = vol.Schema(
         vol.Optional("clear_on_acknowledge", default=True): cv.boolean,
         vol.Optional("repeat_minutes"): vol.All(vol.Coerce(int), vol.Range(min=1, max=1440)),
         vol.Optional("repeat_count"): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
+        vol.Optional("snooze_minutes"): SNOOZE_MINUTES,
     }
 )
 
@@ -64,12 +69,17 @@ async def _send_notification(hass: HomeAssistant, runtime: SentinelData, call: S
 
 
 async def _acknowledge(hass: HomeAssistant, runtime: SentinelData, call: ServiceCall) -> None:
-    await async_acknowledge(hass, runtime, call.data["notification_id"], "service")
+    await async_acknowledge(hass, runtime, call.data["notification_id"], "service", call.context.user_id)
+
+
+async def _snooze(hass: HomeAssistant, runtime: SentinelData, call: ServiceCall) -> None:
+    if await async_snooze(hass, runtime, call.data["notification_id"], call.data["minutes"]) is None:
+        raise ServiceValidationError(f"No unacknowledged notification '{call.data['notification_id']}'")
 
 
 async def _end_live_notification(hass: HomeAssistant, runtime: SentinelData, call: ServiceCall) -> None:
     if record := runtime.store.async_get_by_live_id(call.data["live_id"]):
-        await async_acknowledge(hass, runtime, record["id"], "live_ended")
+        await async_acknowledge(hass, runtime, record["id"], "live_ended", call.context.user_id)
 
 
 async def _delete_notification(hass: HomeAssistant, runtime: SentinelData, call: ServiceCall) -> None:
@@ -140,6 +150,16 @@ class ServiceSpec:
 SERVICES: tuple[ServiceSpec, ...] = (
     ServiceSpec("send_notification", _send_notification, SEND_NOTIFICATION_SCHEMA, SupportsResponse.OPTIONAL),
     ServiceSpec("acknowledge", _acknowledge, vol.Schema({vol.Required("notification_id"): cv.string})),
+    ServiceSpec(
+        "snooze",
+        _snooze,
+        vol.Schema(
+            {
+                vol.Required("notification_id"): cv.string,
+                vol.Optional("minutes", default=DEFAULT_SNOOZE_MINUTES): SNOOZE_MINUTES,
+            }
+        ),
+    ),
     ServiceSpec("end_live_notification", _end_live_notification, vol.Schema({vol.Required("live_id"): cv.string})),
     ServiceSpec("delete_notification", _delete_notification, vol.Schema({vol.Required("notification_id"): cv.string})),
     ServiceSpec(

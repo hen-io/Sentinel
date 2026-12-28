@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import timedelta
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 from homeassistant.const import Platform
@@ -27,14 +28,17 @@ from .const import (
     CONF_HISTORY_MAX_RECORDS,
     CONF_HISTORY_RETENTION_DAYS,
     CONF_STORAGE_PATH,
+    DATA_STORAGE_DIR,
     DATABASE_FILENAME,
     DEFAULT_CHAT_HISTORY_MAX_DAYS,
     DEFAULT_CHAT_HISTORY_MAX_MESSAGES,
     DEFAULT_HISTORY_MAX_RECORDS,
     DEFAULT_HISTORY_RETENTION_DAYS,
     DOMAIN,
+    MAX_SNOOZE_MINUTES,
     SIGNAL_CONFIG_UPDATED,
     SIGNAL_DELETED,
+    SNOOZE_ACTION_PREFIX,
 )
 from .database import Database
 from .dispatch import (
@@ -44,6 +48,7 @@ from .dispatch import (
     async_register_persistent_notification_listener,
     async_resend,
     async_restore_persistent_notifications,
+    async_snooze,
 )
 from .images import async_delete_chat_images, async_prune_orphaned_images
 from .options import normalize_options
@@ -71,12 +76,27 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def _async_open_storage(
     hass: HomeAssistant, entry: SentinelConfigEntry, options: dict[str, Any]
 ) -> SentinelData:
-    storage_dir = migration.resolve_storage_dir(hass, options.get(CONF_STORAGE_PATH))
-    await hass.async_add_executor_job(migration.migrate_storage_dir, hass, storage_dir)
-    await hass.async_add_executor_job(migration.copy_legacy_images, hass)  # legacy
+    def _prepare() -> Path:
+        directory = migration.resolve_storage_dir(hass, options.get(CONF_STORAGE_PATH))
+        migration.migrate_storage_dir(hass, directory, entry.data.get(DATA_STORAGE_DIR))
+        migration.copy_legacy_images(hass)  # legacy
+        return directory
 
-    db = Database(hass, storage_dir / DATABASE_FILENAME)
+    db = Database(hass, await hass.async_add_executor_job(_prepare) / DATABASE_FILENAME)
     await db.async_open()
+    try:
+        return await _async_load_runtime(hass, entry, options, db)
+    except BaseException:
+        await db.async_close()
+        raise
+
+
+async def _async_load_runtime(
+    hass: HomeAssistant, entry: SentinelConfigEntry, options: dict[str, Any], db: Database
+) -> SentinelData:
+    storage_dir = db.path.parent
+    if entry.data.get(DATA_STORAGE_DIR) != str(storage_dir):
+        hass.config_entries.async_update_entry(entry, data={**entry.data, DATA_STORAGE_DIR: str(storage_dir)})
     runtime = SentinelData(
         entry=entry, options=options, db=db, store=NotificationStore(db), chat_store=ChatStore(db)
     )
@@ -136,9 +156,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: SentinelConfigEntry) -> 
         action = event.data.get("action")
         if not isinstance(action, str):
             return
+        if action.startswith(SNOOZE_ACTION_PREFIX):
+            minutes, _, notification_id = action.removeprefix(SNOOZE_ACTION_PREFIX).partition("__")
+            if minutes.isdecimal() and 0 < int(minutes) <= MAX_SNOOZE_MINUTES:
+                await async_snooze(hass, runtime, notification_id, int(minutes))
+            return
         for prefix in ack_prefixes:
             if action.startswith(prefix):
-                await async_acknowledge(hass, runtime, action[len(prefix) :], "mobile_action")
+                await async_acknowledge(
+                    hass, runtime, action[len(prefix) :], "mobile_action", event.context.user_id
+                )
                 return
 
     async def _on_prune(_now) -> None:

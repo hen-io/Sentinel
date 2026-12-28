@@ -113,6 +113,7 @@
           "persistent": "Vedvarende",
           "repeat_minutes": "Gjenta hvert (minutter)",
           "repeat_count": "Gjenta maks",
+          "snooze_minutes": "Utsett-knapp (minutter)",
           "home_only": "Kun hjemme",
           "target_recipients": "Målmottakere",
           "remove": "Fjern dette planlagte varselet"
@@ -125,7 +126,8 @@
           "target_recipients": "Begrens levering til disse mottakerne (etter navn), samme som send_notifications eget \"target_recipients\"-felt. Tom = vurder alle aktiverte mottakere.",
           "labels": "Etiketter som legges til (defineres per kanal under Administrer kanaler).",
           "repeat_minutes": "Kun vedvarende: send på nytt hvert så mange minutter til det bekreftes. Tom = ingen gjentakelser.",
-          "repeat_count": "Maks antall gjentakelser. Tom = til det bekreftes."
+          "repeat_count": "Maks antall gjentakelser. Tom = til det bekreftes.",
+          "snooze_minutes": "Kun vedvarende: legger til en Utsett-knapp på push-varselet. Utsettelse fjerner varselet og sender det på nytt etter så mange minutter. Tom = ingen knapp."
         }
       },
       "manage_calendar": {
@@ -151,6 +153,7 @@
           "persistent": "Vedvarende",
           "repeat_minutes": "Gjenta hvert (minutter)",
           "repeat_count": "Gjenta maks",
+          "snooze_minutes": "Utsett-knapp (minutter)",
           "home_only": "Kun hjemme",
           "target_recipients": "Målmottakere",
           "remove": "Fjern dette kalendervarselet"
@@ -165,7 +168,8 @@
           "target_recipients": "Begrens levering til disse mottakerne (etter navn), samme som send_notifications eget \"target_recipients\"-felt. Tom = vurder alle aktiverte mottakere.",
           "labels": "Etiketter som legges til (defineres per kanal under Administrer kanaler).",
           "repeat_minutes": "Kun vedvarende: send på nytt hvert så mange minutter til det bekreftes. Tom = ingen gjentakelser.",
-          "repeat_count": "Maks antall gjentakelser. Tom = til det bekreftes."
+          "repeat_count": "Maks antall gjentakelser. Tom = til det bekreftes.",
+          "snooze_minutes": "Kun vedvarende: legger til en Utsett-knapp på push-varselet. Utsettelse fjerner varselet og sender det på nytt etter så mange minutter. Tom = ingen knapp."
         }
       },
       "manage_chatrooms": {
@@ -224,7 +228,8 @@
       "invalid_cron": "Ikke et gyldig cron-uttrykk.",
       "unknown": "Uventet feil ved lagring - sjekk Home Assistant-loggen for detaljer.",
       "invalid_key": "Nøkkelen kan ikke være tom.",
-      "unknown_notify_service": "Denne varslingstjenesten finnes ikke (ennå), så testvarselet kan ikke sendes."
+      "unknown_notify_service": "Denne varslingstjenesten finnes ikke (ennå), så testvarselet kan ikke sendes.",
+      "public_path": "Denne mappen ligger i www, som kan leses uten innlogging. Velg en annen mappe."
     }
   },
   "issues": {
@@ -354,6 +359,10 @@
         "repeat_count": {
           "name": "Gjenta maks",
           "description": "Maks antall gjentakelser. Tom = gjenta til det bekreftes."
+        },
+        "snooze_minutes": {
+          "name": "Utsett-knapp (minutter)",
+          "description": "Legger til en Utsett-knapp på push-varselet. Et trykk fjerner varselet og sender det på nytt etter så mange minutter. Kun for vedvarende varsler; bruker én av de tre knappeplassene."
         }
       }
     },
@@ -364,6 +373,20 @@
         "notification_id": {
           "name": "Varsel-ID",
           "description": "Id-en til varselet som skal bekreftes."
+        }
+      }
+    },
+    "snooze": {
+      "name": "Utsett",
+      "description": "Fjerner et ubekreftet varsel fra telefoner og varselklokken, og sender det på nytt senere. Påminnelser settes på pause imens.",
+      "fields": {
+        "notification_id": {
+          "name": "Varsel-ID",
+          "description": "ID-en til varselet som skal utsettes."
+        },
+        "minutes": {
+          "name": "Minutter",
+          "description": "Hvor lenge varselet utsettes."
         }
       }
     },
